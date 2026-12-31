@@ -68,20 +68,21 @@ window.codexPlus.extension({
         root.innerHTML = '<style id="codex-plus-ext-ai-studio-style">' + studioStyles + '</style>' + `
         <main>
           <header>
-            <div class="brand"><span class="symbol"><svg width="37" height="37" viewBox="0 0 36 36" aria-hidden="true" fill="currentColor"><path d="M3 11 17.5 3 32 11l-5.3 3L17.5 9l-9.2 5z"/><path d="m3 18 14.5-8L32 18l-5.3 3-9.2-5-9.2 5z" opacity=".73"/><path d="m3 25 14.5-8L32 25l-14.5 8z" opacity=".46"/><path d="m3 25 14.5-8 5.25 2.9-14.5 8z"/></svg></span><h1>AI 工作室</h1></div>
+            <div id="scenery" aria-hidden="true"></div>
+            <div class="brand"><span class="symbol" id="emblem" aria-hidden="true"></span><h1>AI 工作室</h1></div>
             <div class="connection"><span id="catalog">读取本机模型…</span>
               <button id="refresh" aria-label="刷新模型" title="刷新模型"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11a9 9 0 1 0-2 7M21 4v7h-7"/></svg></button>
             </div>
-            <div class="themes" role="group" aria-label="界面风格">
-              <button data-style="space" title="深空灰与冰蓝" aria-pressed="false">深空</button>
-              <button data-style="gold" title="炭黑与香槟金" aria-pressed="false">黑金</button>
-              <button data-style="pearl" title="暖白与石墨灰" aria-pressed="false">月白</button>
-            </div>
           </header>
+          <div class="toolbar">
           <nav class="tabs" role="tablist" aria-label="工作室视图">
             <button type="button" role="tab" id="tab-desk" data-tab="desk" aria-selected="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/></svg>分工台</button>
             <button type="button" role="tab" id="tab-live" data-tab="live" aria-selected="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8m-4-4v4"/></svg>工作现场<span class="live-count" id="live-count" hidden></span></button>
           </nav>
+          <div class="themes" role="group" aria-label="界面风格">
+            ${studioThemes.map(theme => `<button type="button" data-style="${theme.id}" title="${theme.name}" aria-label="${theme.name}" aria-pressed="false">${studioEmblem(theme)}<span>${theme.name.slice(0,2)}<span class="suffix">${theme.name.slice(2)}</span></span></button>`).join('')}
+          </div>
+          </div>
           <div class="feedback" role="status" id="message"></div>
           <div id="deskView">
             <div id="editor">
@@ -254,11 +255,15 @@ window.codexPlus.extension({
         const field = id => root.getElementById(id);
         const themeButtons = [...root.querySelectorAll('[data-style]')];
         function setAppearance(style) {
-          const name = themeButtons.some(button => button.dataset.style === style) ? style : 'space';
-          host.dataset.theme = name;
-          for (const button of themeButtons) button.setAttribute('aria-pressed',String(button.dataset.style === name));
+          const previous = {space:'neon', pearl:'candy', gold:'pixel'};
+          const theme = studioThemes.find(item => item.id === style || item.id === previous[style]) || studioThemes[0];
+          if (host.dataset.theme === theme.id) return;
+          host.dataset.theme = theme.id;
+          field('emblem').innerHTML = studioEmblem(theme);
+          field('scenery').innerHTML = theme.scene();
+          for (const button of themeButtons) button.setAttribute('aria-pressed',String(button.dataset.style === theme.id));
         }
-        setAppearance(ctx.storage.get('appearance','space'));
+        setAppearance(ctx.storage.get('appearance',studioThemes[0].id));
         for (const button of themeButtons) button.onclick = () => {
           setAppearance(button.dataset.style);
           ctx.storage.set('appearance',button.dataset.style);

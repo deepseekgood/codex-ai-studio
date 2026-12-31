@@ -4,31 +4,29 @@
 
 ## 界面预览
 
+在顶部切换主题。霓虹夜城有闪烁灯光和渐变开关，奶糖云朵有兔猫插画和爱心开关，像素营地有篝火、像素头像和分段进度条。开启系统的「减少动态效果」后，插画停止播放动画。
+
+![三套主题从上到下依次为霓虹夜城、奶糖云朵和像素营地](docs/screenshots/themes.png)
+
+[查看霓虹夜城全图](docs/screenshots/desk-neon.png) · [查看奶糖云朵全图](docs/screenshots/desk-candy.png) · [查看像素营地全图](docs/screenshots/desk-pixel.png)
+
 ### 分工台：给不同岗位分配不同供应商的模型
 
 按项目选择模板和目录，为每个岗位单独设置供应商、模型与推理等级，再决定本次由哪些岗位参与。
 
-![分工台：为策划、美术、程序、测试分别选择供应商、模型和推理等级](docs/screenshots/desk-space.png)
+![分工台：为策划、美术、程序、测试分别选择供应商、模型和推理等级](docs/screenshots/desk-neon.png)
 
 ### 工作现场：实时看每个模型在做什么
 
 派工后自动进入工作现场。不同模型使用不同头像，卡片实时显示当前动作、最新消息、审批结论、用时、工具调用次数与 Token；可按岗位或整批暂停、继续、取消。
 
-![工作现场：模型专属头像、实时状态、当前动作与审批结论](docs/screenshots/workbench-space.png)
+![工作现场：模型专属头像、实时状态、当前动作与审批结论](docs/screenshots/workbench-pixel.png)
 
 ### 岗位详情：查看具体工作轨迹
 
 点击「打开对话」在工作室内部查看该岗位的思考摘要、助手说明、工具调用输入与执行结果，而不必离开工作室。
 
-![岗位详情：工作轨迹、思考摘要、工具输入与执行结果](docs/screenshots/detail-space.png)
-
-### 三套界面风格
-
-右上角可随时切换深空、黑金、月白，外观选择会在本机记住。
-
-| 深空 | 黑金 | 月白 |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/desk-space.png" alt="深空主题" width="260"> | <img src="docs/screenshots/desk-gold.png" alt="黑金主题" width="260"> | <img src="docs/screenshots/desk-pearl.png" alt="月白主题" width="260"> |
+![岗位详情：工作轨迹、思考摘要、工具输入与执行结果](docs/screenshots/detail-candy.png)
 
 ### 连接测试：成功或失败都有明确反馈
 
@@ -96,7 +94,7 @@
 - 三维与工业：3D 建模、三维动画、产品渲染、CAD 工业设计。
 - 视觉设计：平面设计、UI/UX 设计。
 
-右上角可切换深空、黑金、月白，外观选择会在本机记住，不影响岗位和派工。模型与推理等级保存在相应的项目和模板中。若模型目录变化导致已选模型或推理等级不可用，预览和派工会提示重新选择，不会悄悄改用其他模型。
+在顶部选择霓虹夜城、奶糖云朵或像素营地。本机会记住选择。切换时保留任务草稿、岗位配置和派工状态。模型与推理等级保存在相应的项目和模板中。若模型目录变化导致已选模型或推理等级不可用，预览和派工会提示重新选择，不会悄悄改用其他模型。
 
 ## 项目与交付
 
@@ -104,7 +102,7 @@
 
 ## 扩展清单与排查
 
-- `renderer`：`style.js`、`studio.js`、`workbench.js`、`main.js`。
+- `renderer`：`style.js`、`themes.js`、`studio.js`、`workbench.js`、`main.js`。
 - `backend/folder.mjs`：Windows 文件夹选择和本机审批策略登记（`aiStudioApproval` 服务）。
 - `hooks/approval.mjs`：`PermissionRequest` 模型审阅钩子。
 - 如果模型审阅没有自动生效，先看模型审阅说明是否显示「审批钩子已运行」；没有的话在 Codex 的「设置 → 编码 → Hooks」里信任「Codex++ 拓展钩子」，再发一个新的岗位任务测试。实时状态若暂时不刷新，可以点击工作现场右上角的刷新按钮。

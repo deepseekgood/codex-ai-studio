@@ -47,11 +47,27 @@ function studioAvatarParts(model, provider) {
     '<rect class="visor" x="12.6" y="21.6" width="22.8" height="7.2" rx="3.6"/><circle class="eye" cx="18.6" cy="25.2" r="1.7"/><circle class="eye" cx="29.4" cy="25.2" r="1.7"/>',
     '<circle class="eye" cx="18" cy="25.2" r="2.2"/><path class="wink" d="M26.4 25.7c2.2-2.8 4.5-2.8 6.2 0"/>'
   ];
-  const svg = '<svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">' +
+  const pixelAntenna = [
+    'M22 14V8h-2V4h8v4h-2v6Z',
+    'M14 14v-4h-4V4h6v4h2v6zm16 0V8h2V4h6v6h-4v4Z',
+    'M12 16V8h4v2h4v6zm16 0v-6h4V8h4v8Z',
+    'M16 14V6h4v8zm12 0v-4h4v4Z'
+  ];
+  const pixelEyes = [
+    'M16 22h4v6h-4zm12 0h4v6h-4z',
+    'M14 24h8v4h-8zm12 0h8v4h-8z',
+    'M14 22h20v6H14z',
+    'M16 22h4v6h-4zm10 2h8v2h-8z'
+  ];
+  const svg = '<svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><g class="line-bot">' +
     '<g class="antenna">' + antennas[antenna] + '</g>' +
     heads[head] + eyeShapes[eyes] +
     '<path class="mouth" d="M20.4 31.3c2 1.3 5.2 1.3 7.2 0"/>' +
-    '</svg>';
+    '<path class="blush" stroke="#ff9dac" stroke-width="3" stroke-linecap="round" d="M14 29h2m16 0h2"/></g>' +
+    '<g class="pixel-bot" shape-rendering="crispEdges" fill="currentColor">' +
+    '<path d="' + pixelAntenna[antenna] + 'M10 14h28v4h4v16h-4v4H10v-4H6V18h4Z"/>' +
+    '<path fill="#1c1936" d="M12 20h24v10H12zm8 12h8v2h-8Z"/>' +
+    '<path d="' + pixelEyes[eyes] + '"/></g></svg>';
   return {hue, hue2, svg};
 }
 
