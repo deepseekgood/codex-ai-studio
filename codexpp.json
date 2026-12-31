@@ -1,0 +1,35 @@
+{
+  "id": "ai-studio",
+  "name": "AI 工作室",
+  "version": "2.1.1",
+  "description": "支持 14 套团队模板、推荐岗位一键恢复和 3 种界面风格。按项目配置岗位、模型与推理等级；派工后在实时工作现场查看各模型头像与进度，可按岗位或整批暂停、继续和取消，并可设置审批模型自动审阅权限请求。点击「打开对话」可在工作室详情中实时查看该岗位的思考摘要、说明、工具输入与结果；不再需要的现场记录可在二次确认后移除。",
+  "icon": "assets/icon.svg",
+  "backend": {
+    "script": "backend/folder.mjs",
+    "provides": [
+      "aiStudioApproval"
+    ]
+  },
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "script": "hooks/approval.mjs",
+        "timeout": 45
+      }
+    ]
+  },
+  "engines": {
+    "codexpp": 1
+  },
+  "renderer": [
+    "style.js",
+    "studio.js",
+    "workbench.js",
+    "main.js"
+  ],
+  "permissions": {
+    "routes": [
+      "/model-catalog/public"
+    ]
+  }
+}
