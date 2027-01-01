@@ -44,6 +44,7 @@ window.codexPlus.extension({
   apply(ctx) {
     const drafts = new Map();
     const syncing = new Set();
+    const driving = new Set();
     const persistTimers = new Map();
     let busy = false;
     let activeView = null;
@@ -145,8 +146,8 @@ window.codexPlus.extension({
               <h2>确认本次派工</h2>
               <div id="plan"></div>
               <p class="hint" id="review-approval"></p>
-              <p class="hint">各岗位将在同一目录并行工作，所选供应商会处理相关项目内容并消耗对应额度。需要先后交接的岗位请分批派发。</p>
-              <div class="actions"><button id="back">返回编辑</button><button id="copy">复制派工指令</button><button class="primary" id="send">确认派发</button></div>
+              <p class="hint">「总控交付」会先分析请求，再把任务派给对应专业岗位；各岗完成后把成品和回执交回总控验收，不合格会自动退回返工。所选供应商会处理相关项目内容并消耗对应额度。</p>
+              <div class="actions"><button id="back">返回编辑</button><button id="copy">复制派工指令</button><button class="primary" id="send">确认交给总控</button></div>
             </section>
           </div>
           <div id="liveView" hidden>
@@ -202,6 +203,25 @@ window.codexPlus.extension({
                   </div>
                 </section>
                 <div class="wb-notice" id="wb-notice" hidden></div>
+                <section class="orchestration" id="orchestration" hidden>
+                  <div class="orch-head">
+                    <div>
+                      <span class="orch-kicker">总控交付岗</span>
+                      <strong id="orch-title"></strong>
+                    </div>
+                    <span class="orch-stage" id="orch-stage"></span>
+                  </div>
+                  <p class="orch-summary" id="orch-summary"></p>
+                  <p class="orch-plan" id="orch-plan"></p>
+                  <div class="orch-actions">
+                    <button type="button" id="orch-open" class="primary" hidden></button>
+                    <button type="button" id="orch-copy" hidden>复制使用说明</button>
+                  </div>
+                  <details class="orch-report" id="orch-report" hidden>
+                    <summary>查看总控最终交付说明</summary>
+                    <div id="orch-report-text"></div>
+                  </details>
+                </section>
                 <div class="team-live" id="team-live"></div>
               </div>
             </section>
@@ -287,6 +307,7 @@ window.codexPlus.extension({
         let detail = null;
         let detailStick = true;
         let removeArmed = null;
+        let deliveryBusy = false;
         const removing = new Set();
         const batchPending = new Set();
         const storageKey = () => 'project:' + studioPath(current);
@@ -511,7 +532,7 @@ window.codexPlus.extension({
         function summary() {
           const count = draft?.members?.filter(member => member.selected).length || 0;
           field('count').textContent = count + ' / ' + (draft?.members.length || 0) + ' 已选';
-          field('tip').textContent = '各岗位并行工作，有先后依赖请分批派发';
+          field('tip').textContent = '总控先拆单，再按依赖派工、收回成果、验收和返工';
           field('preview').querySelector('span').textContent = count ? '预览派工 (' + count + ')' : '预览派工';
           field('preview').disabled = busy || loading || choosing || !count || !current || !choices.size || Boolean(pending);
           field('save').disabled = busy || choosing || !current;
@@ -622,9 +643,27 @@ window.codexPlus.extension({
             run.tasks = run.tasks.filter(task => task && task.id).map(task => {
               task.approval = studioNormalizeApproval(task.approval || run.approval);
               task.approvals = Array.isArray(task.approvals) ? task.approvals : [];
+              task.fullMessage = typeof task.fullMessage === 'string' ? task.fullMessage : '';
+              task.acceptance = Array.isArray(task.acceptance) ? task.acceptance : [];
+              task.dependsOn = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+              task.round = Math.max(1,Number(task.round) || 1);
               if (!task.activity) task.activity = {kind:'think',text:'',at:task.updatedAt || Date.now()};
               return task;
             });
+            if (run.orchestrated) {
+              run.phase = ['planning','dispatching','reviewing','blocked','done','error','cancelled'].includes(run.phase) ? run.phase : 'planning';
+              run.round = Math.max(1,Number(run.round) || 1);
+              run.protocolRetries = Math.max(0,Number(run.protocolRetries) || 0);
+              run.team = Array.isArray(run.team) ? run.team.filter(member => member && member.name && !studioMemberIsCoordinator(member)) : [];
+              run.summary = typeof run.summary === 'string' ? run.summary : '';
+              run.finalReport = typeof run.finalReport === 'string' ? run.finalReport : '';
+              run.delivery = run.delivery && typeof run.delivery === 'object' ? run.delivery : null;
+              const coordinator = run.tasks.find(task => task.coordinator || studioMemberIsCoordinator(task));
+              if (coordinator) {
+                coordinator.coordinator = true;
+                run.coordinatorId = coordinator.id;
+              }
+            }
             return run;
           });
         }
@@ -691,14 +730,27 @@ window.codexPlus.extension({
           if (draft) goal.placeholder = studioTemplates[draft.template].example;
           const providers = new Set(Array.from(choices.values(), item => item.provider));
           for (const [index,member] of (draft?.members || []).entries()) {
+            const isCoordinator = studioMemberIsCoordinator(member);
             const row = document.createElement('div');
-            row.className = 'grid';
+            row.className = 'grid' + (isCoordinator ? ' coordinator-row' : '');
             row.innerHTML = '<div class="role-name">' + studioMark(index,draft.template) +
               '<input maxlength="30" placeholder="岗位名"></div>' +
               '<div class="settings"><label><span>供应商</span><select></select></label><label><span>模型</span><select></select></label><label><span>推理等级</span><select></select></label></div>' +
               '<label class="participate"><input type="checkbox"><span>参与</span></label><button class="remove">×</button>' +
               '<textarea rows="1" class="duty" placeholder="填写本岗职责与任务范围"></textarea>';
             const [name,provider,model,effort,check,remove,duty] = row.querySelectorAll('input,select,textarea,button');
+            if (isCoordinator) {
+              member.coordinator = true;
+              member.name = studioCoordinatorRole[0];
+              member.duty = studioCoordinatorRole[1];
+              member.selected = true;
+              name.readOnly = true;
+              duty.readOnly = true;
+              check.disabled = true;
+              remove.hidden = true;
+              name.title = '总控交付岗是本次升级的固定岗位';
+              duty.title = member.duty;
+            }
             [check,name,provider,model,effort,duty,remove].forEach((control,position) => {
               control.setAttribute('aria-label','岗位 ' + (index+1) + ' ' + ['参与','名称','供应商','模型','推理等级','职责','移除'][position]);
             });
@@ -756,7 +808,7 @@ window.codexPlus.extension({
               member.provider = provider.value;
               member.model = '';
               member.effort = '';
-              member.selected = false;
+              member.selected = isCoordinator;
               fillModels();
               sync();
             };
@@ -768,8 +820,10 @@ window.codexPlus.extension({
               model.title = model.value;
               sync();
             };
-            remove.onclick = () => {draft.members.splice(index,1);rows()};
-            remove.title = '移除岗位';
+            if (!isCoordinator) {
+              remove.onclick = () => {draft.members.splice(index,1);rows()};
+              remove.title = '移除岗位';
+            }
             holder.append(row);
             sync();
           }
@@ -778,12 +832,25 @@ window.codexPlus.extension({
         }
         function loadTeam(template) {
           const team = ctx.storage.get(storageKey(),{})[template];
-          return Array.isArray(team) ? team.map(member => ({...member,selected:false})) : studioPreset(template);
+          const members = Array.isArray(team) ? team.map(member => ({...member,selected:false})) : studioPreset(template);
+          const index = members.findIndex(studioMemberIsCoordinator);
+          if (index < 0) members.unshift(studioCoordinatorMember());
+          else {
+            const [coordinator] = members.splice(index,1);
+            members.unshift({
+              ...studioCoordinatorMember(),
+              provider:coordinator.provider || '',
+              model:coordinator.model || '',
+              effort:coordinator.effort || '',
+              selected:false
+            });
+          }
+          return members;
         }
         function missingRecommended() {
           if (!draft) return [];
           const existing = new Set((draft.members || []).map(member => String(member.name || '').trim()).filter(Boolean));
-          return studioTemplates[draft.template].roles.filter(([name]) => !existing.has(name));
+          return studioTemplateRoles(draft.template).filter(([name]) => !existing.has(name));
         }
         function renderRoleLibrary() {
           if (!draft) {
@@ -805,7 +872,7 @@ window.codexPlus.extension({
           restoreAll.textContent = missing.length ? '一键恢复 ' + missing.length + ' 个岗位' : '推荐岗位齐全';
           restoreAll.onclick = event => { event.stopPropagation(); restoreRecommended(); };
           const list = panel.querySelector('#rl-list');
-          for (const [index,[name,duty]] of studioTemplates[draft.template].roles.entries()) {
+          for (const [index,[name,duty]] of studioTemplateRoles(draft.template).entries()) {
             const item = document.createElement('div');
             const kept = present.has(name);
             item.className = 'rl-item' + (kept ? ' kept' : '');
@@ -835,13 +902,13 @@ window.codexPlus.extension({
         function restoreRecommended(index = null) {
           if (!draft || busy) return;
           const present = new Set((draft.members || []).map(member => String(member.name || '').trim()).filter(Boolean));
-          const roles = studioTemplates[draft.template].roles;
+          const roles = studioTemplateRoles(draft.template);
           const picked = index == null ? roles.map((role,position) => ({role,position})) : [{role:roles[index],position:index}];
           const targets = picked.filter(({role}) => role && !present.has(role[0]));
           if (!targets.length) { renderRoleLibrary(); return; }
           for (const {role} of targets) {
             const [name,duty] = role;
-            draft.members.push(studioMember(name,duty));
+            draft.members.push(name === studioCoordinatorRole[0] ? studioCoordinatorMember() : studioMember(name,duty));
           }
           rows();
           notify('已恢复 ' + targets.length + ' 个系统推荐岗位：' + targets.map(({role}) => role[0]).join('、') + '。现有岗位的设置保持不变。');
@@ -944,7 +1011,9 @@ window.codexPlus.extension({
           const saved = ctx.storage.get(storageKey(),{});
           saved.template = draft.template;
           if (draft.members.some(member=>member.model && !studioSupports(choices,member))) return notify('请更新不可用的模型或推理等级后再保存。',true);
-          saved[draft.template] = draft.members.map(({name,provider,model,duty,effort})=>({name,provider,model,duty,effort:effort||''}));
+          saved[draft.template] = draft.members.map(({name,provider,model,duty,effort,coordinator})=>({
+            name,provider,model,duty,effort:effort||'',coordinator:Boolean(coordinator)
+          }));
           ctx.storage.set(storageKey(),saved);
           ctx.storage.set('paths',[current,...ctx.storage.get('paths',[]).filter(path=>path!==current)].slice(0,50));
           notify('已保存本项目的「' + draft.template + '」分工，未发送任务。审批策略已自动保存为「' + studioApprovalLabel(approvalSnapshot()) + '」。');
@@ -958,9 +1027,11 @@ window.codexPlus.extension({
 
         field('preview').onclick = () => {
           if (!draft || busy) return;
-          const selected = draft.members.filter(member => member.selected);
+          const selected = draft.members.filter(member => member.selected)
+            .sort((left,right) => Number(studioMemberIsCoordinator(right)) - Number(studioMemberIsCoordinator(left)));
           if (!goal.value.trim()) {goal.focus();return notify('请填写本次任务。',true)}
-          if (!selected.length) return notify('请勾选参与的岗位。',true);
+          if (!selected.some(studioMemberIsCoordinator)) return notify('本次任务必须包含「' + studioCoordinatorRole[0] + '」岗位，请回到分工台为它选择模型。',true);
+          if (selected.length < 2) return notify('请同时选择总控交付岗和至少一个专业岗位。',true);
           for (const member of selected) {
             if (!member.name.trim() || !member.duty.trim()) return notify('每个参与岗位都需要名称和职责。',true);
             if (!studioSupports(choices,member)) return notify('请为「' + member.name + '」选择可用模型和推理等级。',true);
@@ -990,7 +1061,7 @@ window.codexPlus.extension({
             preview.append(entry);
           }
           field('review-approval').textContent = '审批策略：' + studioApprovalLabel(plan.approval) + (approval.mode === 'model' ? '（权限请求先由该模型审阅；首次需要在 Codex 设置 → 编码 → Hooks 中信任「Codex++ 拓展钩子」）' : '');
-          field('send').textContent = '确认派发 ' + selected.length + ' 个任务';
+          field('send').textContent = '交给总控分析并派单';
           notify('');
           review(plan);
         };
@@ -998,7 +1069,7 @@ window.codexPlus.extension({
         field('copy').onclick = async () => {
           if (!pending || busy) return;
           const lines = pending.members.map(member => '- ' + member.name + ' → ' + member.provider + ' / ' + member.model + '，推理等级：' + (member.effort || '默认') + '，职责：' + member.duty);
-          const request = ['工作室，请在指定项目为以下岗位分别新建 Codex 对话，按指定供应商和完整模型 ID 派发，完成后汇总。不要更改长期分工。',
+          const request = ['工作室，请由总控交付岗分析请求并拆单，按依赖交给下列专业岗位；各岗把成果交回总控，核验、返工并给出可直接启动或使用的最终入口。不要更改长期分工。',
             '项目：' + pending.cwd, '模板：' + pending.template, '目标：' + pending.goal, ...lines].join('\n');
           try {
             await navigator.clipboard.writeText(request);
@@ -1006,18 +1077,72 @@ window.codexPlus.extension({
           } catch {notify('无法访问剪贴板，可直接确认派发。',true)}
         };
 
+        function makeTaskRecord(member,run,now = Date.now(),extra = {}) {
+          return {
+            id:studioNewId('task-'), role:member.name, duty:member.duty, provider:member.provider, model:member.model,
+            effort:member.effort || '', approval:{...run.approval}, state:'queued', sessionId:'', turnId:'',
+            startedAt:0, endedAt:0, updatedAt:now, seq:0, toolCount:0, tokens:0,
+            activity:{kind:'think',text:'等待派工分析…',at:now}, error:'', approvals:[],
+            fullMessage:'', lastMessage:'', assignment:'', acceptance:[], dependsOn:[],
+            round:Math.max(1,Number(extra.round) || 1), coordinator:Boolean(extra.coordinator),
+            goal:run.goal, template:run.template, peers:(run.team || []).map(worker => worker.name)
+          };
+        }
+
         function createRun(plan) {
           const now = Date.now();
-          return {
+          const workers = plan.members.filter(member => !studioMemberIsCoordinator(member))
+            .map(({name,duty,provider,model,effort}) => ({name,duty,provider,model,effort:effort || ''}));
+          const coordinator = plan.members.find(studioMemberIsCoordinator);
+          if (!coordinator || !workers.length) throw Error('总控交付流程需要总控交付岗和至少一个专业岗位。');
+          const run = {
             id:studioNewId('run-'), projectKey:storageKey(), time:now, cwd:plan.cwd, template:plan.template, goal:plan.goal,
             approval:{...plan.approval}, dispatchComplete:false,
-            tasks:plan.members.map(member => ({
-              id:studioNewId('task-'), role:member.name, duty:member.duty, provider:member.provider, model:member.model,
-              effort:member.effort || '', approval:{...plan.approval}, state:'queued', sessionId:'', turnId:'',
-              startedAt:0, endedAt:0, updatedAt:now, seq:0, toolCount:0, tokens:0,
-              activity:{kind:'think',text:'等待派发…',at:now}, error:'', approvals:[]
-            }))
+            orchestrated:true, phase:'planning', round:1, protocolRetries:0, summary:'总控正在分析修改请求并拆单。',
+            team:workers, coordinatorId:'', delivery:null, finalReport:'', tasks:[]
           };
+          const task = makeTaskRecord(coordinator,run,now,{coordinator:true,round:1});
+          task.activity = {kind:'think',text:'等待总控分析请求…',at:now};
+          run.coordinatorId = task.id;
+          run.tasks = [task];
+          return run;
+        }
+
+        function assignWorker(run,assignment,round = run.round) {
+          const member = run.team.find(worker => worker.name === assignment.role);
+          if (!member) throw Error('本次团队中没有可派发的专业岗位：' + assignment.role);
+          let task = run.tasks.find(item => !item.coordinator && item.role === assignment.role);
+          const now = Date.now();
+          if (!task) {
+            task = makeTaskRecord(member,run,now,{round});
+            run.tasks.push(task);
+          } else if (Number(task.round || 1) !== Number(round)) {
+            const stopped = Boolean(task.userCancelled);
+            task.round = round;
+            task.state = stopped ? 'cancelled' : 'queued';
+            task.turnId = '';
+            task.fullMessage = '';
+            task.lastMessage = '';
+            task.error = '';
+            task.note = '';
+            task.pauseRequested = false;
+            task.cancelRequested = false;
+            task.cancelled = stopped;
+            task.userCancelled = stopped;
+            if (!stopped) delete task.cancelledAt;
+            task.endedAt = stopped ? (task.cancelledAt || now) : 0;
+            task.startedAt = stopped ? task.startedAt : 0;
+            delete task.durationMs;
+            task.updatedAt = now;
+            task.activity = stopped
+              ? {kind:'cancel',text:'你已取消这个岗位，不会自动重新启动',at:now}
+              : {kind:'think',text:'等待总控第 ' + round + ' 轮派工…',at:now};
+          }
+          task.assignment = assignment.task;
+          task.acceptance = Array.isArray(assignment.acceptance) ? [...assignment.acceptance] : [];
+          task.dependsOn = Array.isArray(assignment.dependsOn) ? [...assignment.dependsOn] : [];
+          task.round = round;
+          return task;
         }
 
         async function registerApproval(task, run) {
@@ -1034,12 +1159,31 @@ window.codexPlus.extension({
           }
         }
 
+        function workerTaskPrompt(task,run) {
+          const member = {name:task.role,duty:task.duty,provider:task.provider,model:task.model,effort:task.effort};
+          const peers = (run.team || []).map(worker => worker.name);
+          return studioPrompt(member,run.goal,peers,run.template,{
+            task:task.assignment,
+            acceptance:task.acceptance,
+            rework:Number(task.round) > 1
+          });
+        }
+
+        function initialTaskPrompt(task,run) {
+          const member = {name:task.role,duty:task.duty,provider:task.provider,model:task.model,effort:task.effort};
+          if (task.coordinator) return studioCoordinatorPlanPrompt(member,run.goal,run.team,run.template,1);
+          if (task.assignment) return workerTaskPrompt(task,run);
+          return '';
+        }
+
         async function startTask(task, run, teamDraft, plan) {
           const now = Date.now();
           task.state = 'starting';
           task.updatedAt = now;
           task.startedAt = now;
           task.error = '';
+          task.fullMessage = '';
+          task.lastMessage = '';
           task.activity = {kind:'think',text:'启动对话中…',at:now};
           refreshWorkbench();
           schedulePersist(run);
@@ -1051,7 +1195,7 @@ window.codexPlus.extension({
               task.sessionId = thread.id;
               await registerApproval(task,run);
               refreshWorkbench();
-            });
+            },initialTaskPrompt(task,run));
           } catch (error) {
             record = {role:task.role,provider:task.provider,model:task.model,time:Date.now(),error:error.message};
           }
@@ -1101,6 +1245,386 @@ window.codexPlus.extension({
           refreshWorkbench();
           syncTask(task);
           return record;
+        }
+
+        async function continueTaskWithPrompt(task,run,prompt,{quiet = true} = {}) {
+          if (!task?.sessionId) {
+            const teamDraft = drafts.get(run.projectKey);
+            return Boolean(teamDraft) && startTask(task,run,teamDraft,{goal:run.goal});
+          }
+          const now = Date.now();
+          task.state = 'starting';
+          task.updatedAt = now;
+          task.startedAt = task.startedAt || now;
+          task.endedAt = 0;
+          task.durationMs = undefined;
+          task.turnId = '';
+          task.error = '';
+          task.note = '';
+          task.fullMessage = '';
+          task.lastMessage = '';
+          task.pauseRequested = false;
+          task.cancelRequested = false;
+          task.activity = {kind:'think',text:'总控继续派发这一轮任务…',at:now};
+          refreshWorkbench();
+          schedulePersist(run);
+          try {
+            if (task.approval?.mode === 'model') await registerApproval(task,run);
+            const turn = await ctx.sessions.startTurn(task.sessionId,prompt,studioTurnOptions(run.cwd,task,task.approval));
+            if (!turn?.id || turn.status === 'failed') throw Error('没有收到有效任务回执');
+            task.turnId = turn.id;
+            task.updatedAt = Date.now();
+            if (task.cancelRequested) {
+              try { await ctx.sessions.interrupt(task.sessionId,turn.id); } catch {}
+              if (!['done','error'].includes(task.state)) {
+                task.state = 'cancelled'; task.cancelled = true; task.cancelledAt = Date.now(); task.cancelRequested = false;
+                task.endedAt = Date.now(); task.activity = {kind:'cancel',text:'已取消，不再继续',at:Date.now()};
+              }
+            } else if (task.pauseRequested) {
+              try { await ctx.sessions.interrupt(task.sessionId,turn.id); } catch {}
+              if (task.state === 'starting' || task.state === 'working') {
+                task.state = 'paused'; task.pauseRequested = false; task.endedAt = Date.now();
+                task.activity = {kind:'pause',text:'已暂停 · 等待继续',at:Date.now()};
+              }
+            } else {
+              task.state = 'working';
+              task.activity = {kind:'think',text:'读取交接材料并继续工作…',at:Date.now()};
+            }
+            afterTaskChange(task);
+            persistRunNow(run);
+            refreshWorkbench();
+            syncTask(task);
+            return task.state !== 'error';
+          } catch (error) {
+            if (task.cancelRequested) {
+              task.state = 'cancelled'; task.cancelled = true; task.cancelRequested = false;
+              task.endedAt = Date.now(); task.activity = {kind:'cancel',text:'已取消，不再继续',at:Date.now()};
+            } else if (task.pauseRequested) {
+              task.state = 'paused'; task.pauseRequested = false;
+              task.endedAt = Date.now(); task.activity = {kind:'pause',text:'已暂停 · 等待继续',at:Date.now()};
+            } else {
+              task.state = 'error'; task.error = '继续本轮失败：' + String(error?.message || error || '未知错误');
+              task.endedAt = Date.now(); task.activity = {kind:'error',text:task.error,at:Date.now()};
+            }
+            afterTaskChange(task);
+            persistRunNow(run);
+            refreshWorkbench();
+            if (!quiet) notify('「' + task.role + '」' + task.error,true);
+            return false;
+          }
+        }
+
+        function orchestrationCoordinator(run) {
+          return (run?.tasks || []).find(task => task.coordinator || task.id === run.coordinatorId) || null;
+        }
+
+        function orchestrationAttached(run) {
+          const teamDraft = run?.projectKey && drafts.get(run.projectKey);
+          return Boolean(teamDraft?.runs?.includes(run));
+        }
+
+        function orchestrationCurrent(run,phase,round = run?.round) {
+          return orchestrationAttached(run)
+            && run.phase === phase
+            && Number(run.round || 1) === Number(round || 1);
+        }
+
+        function failOrchestration(run,message,report = '') {
+          if (!run || run.phase === 'cancelled' || !orchestrationAttached(run)) return;
+          const text = String(message || '总控交付流程异常');
+          run.phase = 'error';
+          run.summary = text;
+          run.finalReport = String(report || text);
+          run.updatedAt = Date.now();
+          persistRunNow(run);
+          if (host.isConnected) notify(text,true);
+        }
+
+        async function retryOrchestrationProtocol(run,coordinator,stage,error) {
+          const phase = stage === 'planning' ? 'planning' : 'reviewing';
+          const round = run.round;
+          const message = String(error?.message || error || '总控回执未通过校验').slice(0,1200);
+          if (Number(run.protocolRetries || 0) >= 2) {
+            const report = stage === 'planning'
+              ? '总控连续三次没有给出可执行的派工计划：' + message
+              : '总控连续三次没有给出可执行的验收回执：' + message;
+            failOrchestration(run,'总控回执连续未通过校验，流程已停止。',report);
+            return false;
+          }
+          run.protocolRetries = Number(run.protocolRetries || 0) + 1;
+          run.summary = '总控回执未通过校验，正在自行修正（' + run.protocolRetries + ' / 2）：' + message;
+          persistRunNow(run);
+          const pending = continueTaskWithPrompt(
+            coordinator,
+            run,
+            studioCoordinatorCorrectionPrompt(stage,message),
+            {quiet:true}
+          );
+          persistRunNow(run);
+          await pending;
+          if (!orchestrationCurrent(run,phase,round)) return true;
+          if (coordinator.state === 'error') {
+            failOrchestration(run,'总控无法修正回执：' + (coordinator.error || message));
+          } else if (coordinator.state === 'cancelled') {
+            run.phase = 'cancelled';
+            run.summary = '总控岗位已取消。';
+            run.finalReport = '本次总控交付已被用户停止。';
+            run.updatedAt = Date.now();
+            persistRunNow(run);
+          }
+          return true;
+        }
+
+        async function driveOrchestration(run) {
+          if (!run || !orchestrationAttached(run)) return;
+          const coordinator = orchestrationCoordinator(run);
+          if (!coordinator) {
+            failOrchestration(run,'这次派工缺少总控交付岗位记录，无法继续闭环。');
+            return;
+          }
+          if (coordinator.state === 'error') {
+            failOrchestration(run,'总控岗位执行失败：' + (coordinator.error || '模型没有返回有效结果'));
+            return;
+          }
+          if (coordinator.state === 'cancelled') {
+            run.phase = 'cancelled';
+            run.summary = '总控岗位已取消。';
+            run.finalReport = '本次总控交付已被用户停止。';
+            run.updatedAt = Date.now();
+            persistRunNow(run);
+            return;
+          }
+
+          if (run.phase === 'planning') {
+            if (coordinator.state !== 'done') return;
+            const report = studioTaskReport(coordinator);
+            let planned;
+            try {
+              planned = studioParseCoordinatorPlan(report,run.team);
+            } catch (error) {
+              await retryOrchestrationProtocol(run,coordinator,'planning',error);
+              return;
+            }
+            if (planned.action === 'needs_user') {
+              run.phase = 'blocked';
+              run.summary = planned.summary;
+              run.finalReport = '总控需要你补充信息后才能继续：\n' + planned.summary + '\n\n请补充完整后重新发起派工。';
+              run.delivery = null;
+              run.updatedAt = Date.now();
+              persistRunNow(run);
+              if (host.isConnected) notify('总控发现还缺少关键信息，已停在计划阶段；请查看阻塞说明后补充并重试。',true);
+              return;
+            }
+            try {
+              run.round = 1;
+              for (const assignment of planned.assignments) assignWorker(run,assignment,1);
+            } catch (error) {
+              failOrchestration(run,'总控计划无法派发：' + (error.message || error));
+              return;
+            }
+            run.phase = 'dispatching';
+            run.protocolRetries = 0;
+            run.summary = planned.summary;
+            run.finalReport = '';
+            run.updatedAt = Date.now();
+            persistRunNow(run);
+            if (host.isConnected) notify('总控已完成拆单，正在按依赖派给专业岗位。');
+            return;
+          }
+
+          if (run.phase === 'dispatching') {
+            let current = run.tasks.filter(task =>
+              !task.coordinator && Number(task.round || 1) === Number(run.round || 1)
+            );
+            if (!current.length) {
+              failOrchestration(run,'第 ' + run.round + ' 轮没有可执行的专业岗位任务。');
+              return;
+            }
+            const stopped = current.find(task => task.userCancelled && task.state === 'cancelled');
+            if (stopped && Number(run.round || 1) > 1) {
+              run.phase = 'blocked';
+              run.summary = '总控要求「' + stopped.role + '」返工，但这个岗位已被用户取消。';
+              run.finalReport = '你已取消「' + stopped.role + '」；工作室不会在未经确认时自动重启它。\n\n返工任务：' +
+                (stopped.assignment || '（无）') + '\n\n请重新发起派工，或只安排其他岗位继续处理。';
+              run.updatedAt = Date.now();
+              persistRunNow(run);
+              if (host.isConnected) notify('返工需要已取消的岗位，流程已停下等待你的选择。',true);
+              return;
+            }
+
+            let frontier;
+            for (let pass = 0; pass <= current.length; pass += 1) {
+              frontier = studioDependencyFrontier(run);
+              if (!frontier.blocked.length) break;
+              for (const item of frontier.blocked) {
+                if (item.task.state !== 'queued') continue;
+                const now = Date.now();
+                item.task.state = 'error';
+                item.task.cancelled = false;
+                item.task.error = '上游依赖未完成：' + item.dependencies.join('、');
+                item.task.endedAt = now;
+                item.task.updatedAt = now;
+                item.task.activity = {kind:'error',text:item.task.error,at:now};
+                afterTaskChange(item.task);
+              }
+              persistRunNow(run);
+            }
+            frontier = studioDependencyFrontier(run);
+            if (frontier.ready.length) {
+              const dispatchRound = run.round;
+              const launches = frontier.ready.map(task => continueTaskWithPrompt(
+                task,
+                run,
+                workerTaskPrompt(task,run),
+                {quiet:true}
+              ));
+              await Promise.allSettled(launches);
+              if (!orchestrationCurrent(run,'dispatching',dispatchRound)) return;
+            }
+
+            current = run.tasks.filter(task =>
+              !task.coordinator && Number(task.round || 1) === Number(run.round || 1)
+            );
+            if (current.some(task => !['done','error','cancelled'].includes(task.state))) return;
+            if (!coordinator.sessionId) {
+              failOrchestration(run,'总控会话不存在，无法收回本轮专业岗位成果。');
+              return;
+            }
+            const receipts = current.map(task => ({
+              role:task.role,
+              status:studioTaskStateLabel(task.state),
+              report:studioTaskReport(task),
+              error:task.error || ''
+            }));
+            run.phase = 'reviewing';
+            run.protocolRetries = 0;
+            run.summary = '第 ' + run.round + ' 轮成果已收回，总控正在核验成品与启动入口。';
+            run.finalReport = '';
+            run.updatedAt = Date.now();
+            const reviewTurn = continueTaskWithPrompt(
+              coordinator,
+              run,
+              studioCoordinatorReviewPrompt(
+                {name:coordinator.role,duty:coordinator.duty,provider:coordinator.provider,model:coordinator.model,effort:coordinator.effort},
+                run.goal,
+                run.template,
+                run.round,
+                receipts
+              ),
+              {quiet:true}
+            );
+            persistRunNow(run);
+            await reviewTurn;
+            if (!orchestrationAttached(run) || run.phase !== 'reviewing') return;
+            if (coordinator.state === 'error') {
+              failOrchestration(run,'总控无法开始验收：' + (coordinator.error || '继续会话失败'));
+            }
+            return;
+          }
+
+          if (run.phase === 'reviewing') {
+            if (coordinator.state !== 'done') return;
+            const report = studioTaskReport(coordinator);
+            let reviewed;
+            try {
+              reviewed = studioParseCoordinatorReview(report,run.team,run.round);
+            } catch (error) {
+              await retryOrchestrationProtocol(run,coordinator,'reviewing',error);
+              return;
+            }
+
+            if (reviewed.decision === 'accept') {
+              const reviewRound = run.round;
+              try {
+                const validation = await ctx.backend.call('validateDelivery',{cwd:run.cwd,...reviewed.delivery});
+                if (validation?.ok !== true) throw Error(validation?.message || '成品入口校验失败');
+              } catch (error) {
+                if (!orchestrationCurrent(run,'reviewing',reviewRound)) return;
+                await retryOrchestrationProtocol(run,coordinator,'reviewing',Error(
+                  '成品入口未通过实际校验：' + String(error?.message || error || '无法打开')
+                ));
+                return;
+              }
+              if (!orchestrationCurrent(run,'reviewing',reviewRound)) return;
+              run.phase = 'done';
+              run.protocolRetries = 0;
+              run.summary = reviewed.summary;
+              run.finalReport = reviewed.finalReport;
+              run.delivery = {...reviewed.delivery};
+              run.updatedAt = Date.now();
+              persistRunNow(run);
+              if (host.isConnected && run.id === selectedRunId) notify('总控已验收成品，现在可以直接打开或启动。');
+              return;
+            }
+
+            if (reviewed.decision === 'blocked') {
+              run.phase = 'blocked';
+              run.protocolRetries = 0;
+              run.summary = reviewed.summary;
+              run.finalReport = reviewed.finalReport;
+              run.delivery = null;
+              run.updatedAt = Date.now();
+              persistRunNow(run);
+              if (host.isConnected) notify('总控无法完成本次交付，已说明需要你补充的条件。',true);
+              return;
+            }
+
+            const stopped = reviewed.rework.find(item => {
+              const task = run.tasks.find(entry => !entry.coordinator && entry.role === item.role);
+              return Boolean(task?.userCancelled);
+            });
+            if (stopped) {
+              run.phase = 'blocked';
+              run.protocolRetries = 0;
+              run.summary = '总控要求「' + stopped.role + '」返工，但这个岗位已被用户取消。';
+              run.finalReport = '你已取消「' + stopped.role + '」；工作室不会在未经确认时自动重启它。\n\n' +
+                '返工任务：' + stopped.task + '\n\n请重新发起派工，或只安排其他岗位继续处理。';
+              run.delivery = null;
+              run.updatedAt = Date.now();
+              persistRunNow(run);
+              if (host.isConnected) notify('返工需要已取消的岗位，流程已停下等待你的选择。',true);
+              return;
+            }
+
+            const nextRound = Number(run.round || 1) + 1;
+            try {
+              run.round = nextRound;
+              for (const assignment of reviewed.rework) assignWorker(run,assignment,nextRound);
+            } catch (error) {
+              failOrchestration(run,'总控返工单无法派发：' + (error.message || error));
+              return;
+            }
+            run.phase = 'dispatching';
+            run.protocolRetries = 0;
+            run.summary = '总控验收发现缺口，已将具体问题退回对应岗位返工（第 ' + nextRound + ' 轮）。';
+            run.finalReport = '';
+            run.delivery = null;
+            run.updatedAt = Date.now();
+            persistRunNow(run);
+            if (host.isConnected) notify('总控已退回返工，正在重新派给对应岗位。');
+          }
+        }
+
+        async function driveOrchestrations() {
+          if (!host.isConnected) return;
+          const runs = [];
+          for (const teamDraft of drafts.values()) {
+            for (const run of teamDraft.runs || []) {
+              if (run.orchestrated && ['planning','dispatching','reviewing'].includes(run.phase)) runs.push(run);
+            }
+          }
+          await Promise.allSettled(runs.map(async run => {
+            if (driving.has(run.id)) return;
+            driving.add(run.id);
+            try {
+              await driveOrchestration(run);
+            } catch (error) {
+              failOrchestration(run,'总控流程内部异常：' + String(error?.message || error || '未知错误'));
+            } finally {
+              driving.delete(run.id);
+              if (host.isConnected) scheduleWorkbench();
+            }
+          }));
         }
 
         field('send').onclick = async () => {
@@ -1156,9 +1680,21 @@ window.codexPlus.extension({
             }
             const submitted = run.tasks.filter(task => task.turnId).length;
             const failed = run.tasks.filter(task => task.state === 'error').length;
-            if (!ctx.disposed) notify('已提交 ' + submitted + ' / ' + plan.members.length + ' 个任务。工作现场会持续同步。', submitted !== plan.members.length || failed > 0);
+            if (run.orchestrated) {
+              if (!ctx.disposed) notify(failed || !submitted ? '总控交付岗未能启动，请在工作现场查看错误。' : '已交给总控交付岗分析并拆单。工作现场会继续派工、收回成果并验收。', failed > 0 || !submitted);
+            } else if (!ctx.disposed) {
+              notify('已提交 ' + submitted + ' / ' + plan.members.length + ' 个任务。工作现场会持续同步。', submitted !== plan.members.length || failed > 0);
+            }
           } catch (error) {
-            if (run) { run.dispatchComplete = true; persistRunNow(run); }
+            if (run) {
+              run.dispatchComplete = true;
+              if (run.orchestrated && ['planning','dispatching','reviewing'].includes(run.phase)) {
+                run.phase = 'error';
+                run.summary = error.message;
+                run.finalReport = '派工流程未能启动：' + error.message;
+              }
+              persistRunNow(run);
+            }
             if (host.isConnected) notify(error.message,true);
           } finally {
             busy = false;
@@ -1192,6 +1728,38 @@ window.codexPlus.extension({
         field('detail-pause').onclick = () => { const task = detail && findTaskById(detail.taskId); if (task) pauseTask(task); };
         field('detail-resume').onclick = () => { const task = detail && findTaskById(detail.taskId); if (task) resumeTask(task); };
         field('detail-cancel').onclick = () => { const task = detail && findTaskById(detail.taskId); if (task) cancelTask(task); };
+        field('orch-open').onclick = async () => {
+          const run = currentRun();
+          if (!run?.delivery || deliveryBusy) return;
+          const delivery = {...run.delivery};
+          deliveryBusy = true;
+          renderWorkbench();
+          try {
+            const result = await ctx.backend.call('openDelivery',{cwd:run.cwd,...delivery});
+            notify(result?.message || '已打开总控验收的成品。');
+          } catch (error) {
+            notify('无法直接打开成品：' + String(error?.message || error || '未知错误') + '。可复制使用说明后手动启动。',true);
+          } finally {
+            deliveryBusy = false;
+            if (host.isConnected) renderWorkbench();
+          }
+        };
+        field('orch-copy').onclick = async () => {
+          const run = currentRun();
+          if (!run?.delivery) return;
+          const report = String(run.finalReport || '').trim();
+          const instructions = String(run.delivery.instructions || '').trim();
+          const target = String(run.delivery.target || '').trim();
+          const text = report
+            ? (instructions && !report.includes(instructions) ? instructions + '\n\n' + report : report)
+            : (instructions || target);
+          try {
+            await navigator.clipboard.writeText(text);
+            notify('已复制总控签发的使用说明。');
+          } catch {
+            notify('无法访问剪贴板，请展开最终交付说明手动复制。',true);
+          }
+        };
         field('run-pick').onchange = event => {
           leaveDetail();
           removeArmed = null;
@@ -1266,8 +1834,8 @@ window.codexPlus.extension({
               }
             }
           }
-          if (!tasks.length) return;
-          await Promise.allSettled(tasks.map(task => syncTask(task)));
+          if (tasks.length) await Promise.allSettled(tasks.map(task => syncTask(task)));
+          await driveOrchestrations();
         }
         function collectApprovalSessions() {
           const ids = [];
@@ -1400,7 +1968,7 @@ window.codexPlus.extension({
 
         function buildTaskCard(task) {
           const card = document.createElement('article');
-          card.className = 'mc';
+          card.className = 'mc' + (task.coordinator ? ' coordinator' : '');
           card.dataset.taskId = task.id;
           const top = document.createElement('div');
           top.className = 'mc-top';
@@ -1981,6 +2549,68 @@ window.codexPlus.extension({
           renderDetailFeed(task);
         }
 
+        function renderOrchestration(run) {
+          const holder = field('orchestration');
+          holder.hidden = !run?.orchestrated;
+          if (!run?.orchestrated) return;
+          const phase = run.phase || 'planning';
+          const round = Math.max(1,Number(run.round) || 1);
+          const copy = {
+            planning:{title:'理解请求并拆成专业任务',stage:'正在分析与拆单'},
+            dispatching:{title:'按真实依赖派发给专业岗位',stage:'专业岗位执行 · 第 ' + round + ' 轮'},
+            reviewing:{title:'收回成果，核对成品与入口',stage:'总控验收 · 第 ' + round + ' 轮'},
+            blocked:{title:'流程已停下，等待你的补充或决定',stage:'等待用户'},
+            done:{title:'总控已核验实际成品',stage:'已验收 · 可直接使用'},
+            error:{title:'总控闭环未能完成',stage:'流程中断'},
+            cancelled:{title:'本次自动派单已停止',stage:'已停止'}
+          }[phase] || {title:'总控交付',stage:'处理中'};
+          field('orch-title').textContent = copy.title;
+          const stage = field('orch-stage');
+          stage.dataset.phase = phase;
+          stage.textContent = copy.stage;
+          field('orch-summary').textContent = run.summary || '总控正在处理本次交付。';
+
+          const tasks = (run.tasks || []).filter(task =>
+            !task.coordinator && Number(task.round || 1) === round
+          );
+          const lines = tasks.map(task => {
+            const state = task.userCancelled ? '已由你取消' : studioTaskStateLabel(task.state);
+            const dependencies = Array.isArray(task.dependsOn) && task.dependsOn.length
+              ? ' · 依赖 ' + task.dependsOn.join('、')
+              : '';
+            return '第 ' + round + ' 轮 · ' + task.role + '：' + state + dependencies;
+          });
+          field('orch-plan').textContent = lines.join('\n');
+          field('orch-plan').hidden = !lines.length;
+
+          const report = Boolean(run.finalReport) && ['done','blocked','error','cancelled'].includes(phase);
+          const details = field('orch-report');
+          details.hidden = !report;
+          if (report) {
+            details.querySelector('summary').textContent = phase === 'done'
+              ? '查看总控最终交付说明'
+              : phase === 'blocked' ? '查看需要你补充或决定的说明'
+                : phase === 'cancelled' ? '查看停止说明' : '查看流程错误与交付状态';
+            field('orch-report-text').textContent = run.finalReport;
+            details.open = phase === 'blocked' || phase === 'error';
+          } else {
+            details.open = false;
+            field('orch-report-text').textContent = '';
+          }
+
+          const delivery = phase === 'done' && run.delivery ? run.delivery : null;
+          const open = field('orch-open');
+          open.hidden = !delivery;
+          open.disabled = Boolean(deliveryBusy);
+          if (delivery) {
+            open.textContent = deliveryBusy ? '正在打开…' : (delivery.label || '打开成品');
+            open.title = delivery.instructions || delivery.target || '';
+          }
+          const copyButton = field('orch-copy');
+          copyButton.hidden = !delivery;
+          copyButton.disabled = !delivery;
+        }
+
         function renderWorkbench({full = false} = {}) {
           if (!host.isConnected) return;
           renderLiveBadge();
@@ -2001,6 +2631,7 @@ window.codexPlus.extension({
           field('wb-empty').hidden = Boolean(run);
           field('wb-run').hidden = !run;
           if (!run) {
+            field('orchestration').hidden = true;
             field('wb-summary').textContent = '';
             field('wb-sub').textContent = '';
             return;
@@ -2038,7 +2669,8 @@ window.codexPlus.extension({
           const pendingBatch = batchPending.has(run.id);
           field('pause-all').disabled = pendingBatch || !tasks.some(task => ['queued','starting','working'].includes(task.state) && !task.pauseRequested);
           field('resume-all').disabled = pendingBatch || !tasks.some(task => task.state === 'paused');
-          field('cancel-all').disabled = pendingBatch || !tasks.some(task => studioTaskIsActive(task) || task.state === 'paused');
+          const stoppableWorkflow = run.orchestrated && ['planning','dispatching','reviewing'].includes(run.phase);
+          field('cancel-all').disabled = pendingBatch || (!stoppableWorkflow && !tasks.some(task => studioTaskIsActive(task) || task.state === 'paused'));
           const removeButton = field('remove-run');
           const removeBusy = removing.has(run.id);
           const removeConfirm = removeArmed === run.id;
@@ -2058,6 +2690,7 @@ window.codexPlus.extension({
           if (taskNote) noticeText += (noticeText ? ' ' : '') + taskNote;
           notice.hidden = !noticeText;
           notice.textContent = noticeText;
+          renderOrchestration(run);
 
           const holder = field('team-live');
           if (holder.dataset.runId !== run.id) {
@@ -2131,6 +2764,7 @@ window.codexPlus.extension({
           if (!teamDraft) return false;
           task.pauseRequested = false;
           task.cancelRequested = false;
+          task.userCancelled = false;
           task.error = '';
           task.note = '';
           task.endedAt = 0;
@@ -2141,6 +2775,11 @@ window.codexPlus.extension({
           if (!task.sessionId) {
             task.state = 'queued';
             scheduleWorkbench();
+            if (run.orchestrated && !task.coordinator) {
+              task.activity = {kind:'think',text:'已恢复排队，等待依赖满足后派工…',at:Date.now()};
+              persistRunNow(run);
+              return true;
+            }
             await startTask(task,run,teamDraft,{goal:run.goal});
             return task.state !== 'error';
           }
@@ -2189,6 +2828,7 @@ window.codexPlus.extension({
 
         async function cancelTask(task,{quiet = false} = {}) {
           if (!task || ['done','cancelled','error'].includes(task.state) || task.cancelRequested) return false;
+          task.userCancelled = true;
           const run = findRunForTask(task);
           if (task.state === 'queued' || task.state === 'paused') {
             task.cancelled = true;
@@ -2245,6 +2885,13 @@ window.codexPlus.extension({
           removing.add(run.id);
           scheduleWorkbench();
           try {
+            if (run.orchestrated && ['planning','dispatching','reviewing'].includes(run.phase)) {
+              run.phase = 'cancelled';
+              run.summary = '这次工作现场已由用户移除。';
+              run.finalReport = '本次总控交付已停止；相关岗位正在取消，记录随后移除。';
+              run.updatedAt = Date.now();
+              persistRunNow(run);
+            }
             const busyTasks = run.tasks.filter(task => ['queued','starting','working','pausing','paused'].includes(task.state));
             if (busyTasks.length) {
               const results = await Promise.all(busyTasks.map(task => cancelTask(task,{quiet:true})));
@@ -2330,10 +2977,24 @@ window.codexPlus.extension({
         field('cancel-all').onclick = async () => {
           const run = currentRun();
           if (!run || batchPending.has(run.id)) return;
+          const stoppableWorkflow = run.orchestrated && ['planning','dispatching','reviewing'].includes(run.phase);
           const tasks = run.tasks.filter(task => (studioTaskIsActive(task) || task.state === 'paused') && !task.cancelRequested);
-          if (!tasks.length) return;
+          if (!tasks.length && !stoppableWorkflow) return;
           batchPending.add(run.id);
+          if (stoppableWorkflow) {
+            run.phase = 'cancelled';
+            run.summary = '本次总控交付已由用户停止。';
+            run.finalReport = '本次总控交付已停止；不会再自动派单、验收或返工。';
+            run.updatedAt = Date.now();
+            persistRunNow(run);
+          }
           scheduleWorkbench();
+          if (!tasks.length) {
+            notify('已停止总控的后续派工、验收与返工。');
+            batchPending.delete(run.id);
+            scheduleWorkbench();
+            return;
+          }
           try {
             const results = await Promise.all(tasks.map(task => cancelTask(task,{quiet:true})));
             const ok = results.filter(Boolean).length;

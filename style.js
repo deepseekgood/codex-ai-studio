@@ -610,6 +610,31 @@ button.sm.danger:hover{background:color-mix(in srgb,var(--alert) 10%,var(--panel
  .batch button.sm{padding:4px 8px}
  .rl-list{grid-template-columns:1fr}
 }
+.coordinator-row{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 9%,var(--panel)),transparent 68%);border-left:3px solid color-mix(in srgb,var(--accent) 62%,var(--line));border-radius:var(--input-curve)}
+.coordinator-row input:first-child{font-weight:600}
+.orchestration{margin-top:14px;padding:15px 17px;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:var(--curve);background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 8%,var(--panel)),var(--panel) 58%);box-shadow:inset 3px 0 0 color-mix(in srgb,var(--accent) 68%,transparent)}
+.orch-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.orch-head>div{min-width:0}
+.orch-kicker{display:block;margin-bottom:3px;color:var(--accent);font-size:10.5px;font-weight:700;letter-spacing:.12em}
+#orch-title{display:block;font:600 15px/1.45 var(--title);letter-spacing:.02em}
+.orch-stage{flex:none;padding:4px 9px;border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line));border-radius:30px;background:var(--tint);color:var(--accent);font-size:11.5px;line-height:1.4;white-space:nowrap}
+.orch-stage[data-phase=blocked],.orch-stage[data-phase=paused]{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 30%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--panel))}
+.orch-stage[data-phase=done]{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 30%,var(--line));background:color-mix(in srgb,var(--ok) 8%,var(--panel))}
+.orch-stage[data-phase=error]{color:var(--alert);border-color:color-mix(in srgb,var(--alert) 30%,var(--line));background:color-mix(in srgb,var(--alert) 8%,var(--panel))}
+.orch-stage[data-phase=cancelled]{color:var(--quiet);border-style:dashed}
+.orch-summary{margin:9px 0 0;color:var(--ink);font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.orch-plan{margin:9px 0 0;padding:9px 11px;border:1px solid var(--rule);border-radius:var(--input-curve);background:color-mix(in srgb,var(--canvas) 28%,transparent);color:var(--muted);font-size:11.5px;line-height:1.7;white-space:pre-line;overflow-wrap:anywhere}
+.orch-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:11px}
+.orch-report{margin-top:10px;border-top:1px solid var(--rule);padding-top:9px}
+.orch-report summary{width:max-content;max-width:100%;cursor:pointer;color:var(--accent);font-size:12px;line-height:1.6}
+#orch-report-text{margin-top:8px;padding:11px 12px;border:1px solid var(--rule);border-radius:var(--input-curve);background:color-mix(in srgb,var(--canvas) 27%,var(--panel));color:var(--ink);font-size:12.5px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto}
+.mc.coordinator{border-color:color-mix(in srgb,var(--accent) 30%,var(--line));background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 6%,var(--panel)),var(--panel) 46%)}
+.mc.coordinator .mc-name:after{content:"总控";display:inline-block;margin-left:7px;padding:1px 6px;border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:20px;color:var(--accent);font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;font-size:9.5px;font-weight:600;line-height:1.5;letter-spacing:.08em;vertical-align:2px}
+@container(max-width:625px){
+ .orch-head{align-items:flex-start;flex-direction:column;gap:8px}
+ .orch-stage{white-space:normal}
+ .orchestration{padding:14px 14px 13px}
+}
 @media(prefers-reduced-motion:reduce){
  button,select,.participate input,.participate input:before,.mc{transition:none}
  .mc-avatar .orbit,.now-dots i,.state>i,.approval-test-result .atr-icon{animation:none!important}

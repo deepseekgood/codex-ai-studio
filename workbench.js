@@ -181,7 +181,47 @@ function studioTaskIsLive(task) {
   return Boolean(task?.sessionId) && ['starting','working','pausing','queued'].includes(task.state);
 }
 
+function studioTaskReport(task) {
+  return String(task?.fullMessage || task?.lastMessage || task?.error || task?.activity?.text || '').trim();
+}
+
+function studioDependencyFrontier(run) {
+  const workers = (run?.tasks || []).filter(task => !task.coordinator);
+  const byRole = new Map(workers.map(task => [task.role,task]));
+  const current = workers.filter(task => Number(task.round || 1) === Number(run?.round || 1));
+  const ready = [];
+  const blocked = [];
+  for (const task of current) {
+    if (task.state !== 'queued') continue;
+    const dependencies = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+    const waiting = [];
+    const failed = [];
+    for (const role of dependencies) {
+      const dependency = byRole.get(role);
+      if (!dependency) failed.push(role + '（未安排）');
+      else if (dependency.state === 'done') continue;
+      else if (['error','cancelled'].includes(dependency.state)) failed.push(role + '（' + studioTaskStateLabel(dependency.state) + '）');
+      else waiting.push(role);
+    }
+    if (failed.length) blocked.push({task,dependencies:failed});
+    else if (!waiting.length) ready.push(task);
+  }
+  return {ready,blocked};
+}
+
 function studioRunStatus(run) {
+  if (run?.orchestrated) {
+    const coordinator = (run.tasks || []).find(task => task.coordinator);
+    const currentWorkers = (run.tasks || []).filter(task => !task.coordinator && Number(task.round || 1) === Number(run.round || 1));
+    if (run.phase === 'blocked') return {key:'paused',label:'等待补充'};
+    if (run.phase === 'done') return {key:'done',label:'已验收交付'};
+    if (run.phase === 'error') return {key:'error',label:'流程出错'};
+    if (run.phase === 'cancelled') return {key:'cancelled',label:'已停止'};
+    if (run.phase === 'planning') return {key:coordinator?.state === 'paused' ? 'paused' : 'working',label:coordinator?.state === 'paused' ? '总控已暂停' : '分析拆单中'};
+    if (run.phase === 'reviewing') return {key:coordinator?.state === 'paused' ? 'paused' : 'working',label:coordinator?.state === 'paused' ? '总控已暂停' : '总控验收中'};
+    if (currentWorkers.length && currentWorkers.every(task => task.state === 'paused')) return {key:'paused',label:'专业岗位已暂停'};
+    return {key:'working',label:'专业岗位执行中'};
+  }
   const tasks = run?.tasks || [];
   if (!tasks.length) return {key:'empty', label:'没有任务'};
   if (tasks.some(task => ['working','pausing','starting'].includes(task.state))) return {key:'working', label:'进行中'};
@@ -230,6 +270,7 @@ function studioApplyEvent(task, event) {
     case 'assistant/message':
       if (data.text) {
         const message = text(data.text);
+        task.fullMessage = String(data.text).trim().slice(-64000);
         task.lastMessage = message;
         if (task.state === 'working') task.activity = {kind:'say', text:message, at};
       }
@@ -253,7 +294,10 @@ function studioApplyEvent(task, event) {
       task.pauseRequested = false;
       task.endedAt = at;
       if (Number.isFinite(data.durationMs)) task.durationMs = data.durationMs;
-      if (data.lastMessage) task.lastMessage = text(data.lastMessage);
+      if (data.lastMessage) {
+        task.lastMessage = text(data.lastMessage);
+        if (!task.fullMessage) task.fullMessage = String(data.lastMessage).trim().slice(-64000);
+      }
       task.activity = {kind:'done', text:task.lastMessage || '任务已完成', at};
       break;
     case 'turn/aborted':
