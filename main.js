@@ -28,6 +28,26 @@ function studioNewId(prefix = '') {
   return prefix + value;
 }
 
+function studioCodexSessionId(value) {
+  const id = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : '';
+}
+
+function studioOpenCodexThread(sessionId) {
+  const id = studioCodexSessionId(sessionId);
+  if (!id) return false;
+  try {
+    window.dispatchEvent(new window.MessageEvent('message', {
+      data:{type:'navigate-to-route',path:'/local/' + id},
+      source:window,
+      origin:window.location.origin
+    }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function studioNormalizeApproval(value) {
   const source = value && typeof value === 'object' ? value : {};
   return {
@@ -242,7 +262,7 @@ window.codexPlus.extension({
                   </div>
                 </div>
                 <div class="detail-actions">
-                  <a id="detail-external" class="btn-link" target="_blank" rel="noreferrer">在 Codex 中打开 ↗</a>
+                  <button type="button" id="detail-external" class="btn-link">在 Codex 中打开 ↗</button>
                   <button type="button" id="detail-pause" class="sm">暂停</button>
                   <button type="button" id="detail-resume" class="sm accent">继续</button>
                   <button type="button" id="detail-cancel" class="sm danger">取消</button>
@@ -1725,6 +1745,13 @@ window.codexPlus.extension({
         field('tab-live').onclick = () => setTab('live');
         field('go-desk').onclick = () => setTab('desk');
         field('detail-back').onclick = () => setTab('live', false);
+        field('detail-external').onclick = () => {
+          const task = detail && findTaskById(detail.taskId);
+          if (!task) return;
+          if (!studioOpenCodexThread(task.sessionId)) {
+            notify('无法打开 Codex 原生对话：该岗位的会话 ID 无效，或当前 Codex++ 页面不支持会话路由。',true);
+          }
+        };
         field('detail-pause').onclick = () => { const task = detail && findTaskById(detail.taskId); if (task) pauseTask(task); };
         field('detail-resume').onclick = () => { const task = detail && findTaskById(detail.taskId); if (task) resumeTask(task); };
         field('detail-cancel').onclick = () => { const task = detail && findTaskById(detail.taskId); if (task) cancelTask(task); };
@@ -2513,8 +2540,9 @@ window.codexPlus.extension({
           duty.title = task.duty || '';
           duty.hidden = !task.duty;
           const external = field('detail-external');
-          external.href = 'codex://threads/' + encodeURIComponent(task.sessionId);
-          external.title = '在 Codex 原生对话中打开这个岗位的完整会话';
+          external.title = studioCodexSessionId(task.sessionId)
+            ? '在 Codex 原生对话中打开这个岗位的完整会话'
+            : '当前岗位的会话 ID 无效';
           const terminal = ['done', 'cancelled', 'error'].includes(task.state);
           const pause = field('detail-pause');
           pause.hidden = !['queued', 'starting', 'working'].includes(task.state);
